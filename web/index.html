@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#faf8f2">
+  <title>AirOrder · Radio ad bookings</title>
+  <script>
+    if (/^\/(?:desk|access)\/(?:advertiser|station|reviewer)\/?$/.test(location.pathname)) {
+      const base = document.createElement('base');
+      base.href = location.origin + '/';
+      document.head.append(base);
+    }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="./brand/mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <header class="masthead">
+      <a class="brand" href="#airings" aria-label="AirOrder home"><img src="./brand/wordmark.svg" alt="AirOrder"></a>
+      <nav id="nav" aria-label="Campaign navigation"></nav>
+    </header>
+      <main id="main" tabindex="-1" aria-busy="true">
+        <section class="loading"><h1>Opening AirOrder…</h1></section>
+      </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-inner"></div></dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+</body>
+</html>
