@@ -48,6 +48,14 @@
   ],
   "stations": [
     {
+      "id": "power181",
+      "name": "181.FM Power 181",
+      "city": "United States",
+      "region": "Top 40",
+      "country": "US",
+      "source": "181fm"
+    },
+    {
       "id": "cjlx",
       "name": "91X",
       "city": "Belleville",

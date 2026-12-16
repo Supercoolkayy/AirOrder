@@ -3,6 +3,9 @@
 const byId = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const svgPaths = {
+  arrow:'<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  cut:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 12 12M8 16 20 4"/>',
+  copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/>',
   campaigns:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 14h4"/>',
   evidence:'<path d="M3 10v4m4-7v10m5-14v18m5-14v10m4-7v4"/>',
   receipts:'<path d="M6 3l2 1 2-1 2 1 2-1 2 1 2-1v18l-3-2-3 2-3-2-3 2zM9 8h6m-6 4h6"/>',
@@ -33,8 +36,7 @@ const visitorDesk=document.body.dataset.mode!=='replay' && ['/book','/my-ads'].i
 let visitorReady=false, startBooking=visitorDesk && location.pathname==='/book';
 let requestedStation=new URLSearchParams(location.search).get('station');
 let catalog=null, catalogTask=null, catalogError='', stationSearch='', stationFilter='all', stationLimit=12;
-const waveCache=new Map();
-const durations=new Map();
+
 const dlg=byId('dialog');
 
 function safeURL(value) {
@@ -46,7 +48,7 @@ function safeURL(value) {
   } catch { return ''; }
 }
 function units(value) {
-  if (!Number.isSafeInteger(value)) return '—';
+  if (!Number.isSafeInteger(value)) return 'Unavailable';
   const abs=Math.abs(value), fractions=String(abs % 100000000).padStart(8,'0').replace(/0+$/,'');
   return (value<0? '−':'')+Math.floor(abs/100000000).toLocaleString('en-US')+(fractions?'.'+fractions:'');
 }
@@ -58,7 +60,7 @@ function readAmount(value) {
   return Number(raw);
 }
 function dateValue(value) { if (value==null||value==='') return null; const date=new Date(value); return Number.isFinite(date.valueOf()) ? date : null; }
-function utc(value, full=false) { const d=dateValue(value); return d ? (full?d.toISOString().slice(0,19).replace('T',' '):d.toISOString().slice(11,19))+' UTC':'—'; }
+function utc(value, full=false) { const d=dateValue(value); return d ? (full?d.toISOString().slice(0,19).replace('T',' '):d.toISOString().slice(11,19))+' UTC':'Unavailable'; }
 function localDate(value) {
   const d=dateValue(value);
   return d? d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):'';
@@ -68,10 +70,10 @@ function shortDate(value) {
   return d?d.toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}):'';
 }
 function pct(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return 'Unavailable';
   return (Number(value)*100).toLocaleString(undefined,{maximumFractionDigits:1})+'%';
 }
-function seconds(value) { return value==null?'—':Number(value).toLocaleString(undefined,{maximumFractionDigits:1})+' s'; }
+function seconds(value) { return value==null?'Unavailable':Number(value).toLocaleString(undefined,{maximumFractionDigits:1})+' s'; }
 function elapsed(value) {
   if (!Number.isFinite(value)) return '0:00';
   const n=Math.max(0,Math.floor(value));
@@ -112,10 +114,10 @@ async function api(path, options={}) {
 function post(path,body) { return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
 async function getSnapshot() {
   const data=await fetch('./evidence.json',{cache:'no-store',credentials:'omit'});
-  if (!data.ok) throw new Error('The judge evidence file is unavailable.');
+  if (!data.ok) throw new Error('The saved campaign file is unavailable.');
   const raw=await data.json();
   const snapshot=Array.isArray(raw.campaigns)?raw:raw.campaign?{...raw,campaigns:[raw.campaign]}:null;
-  if (!snapshot) throw new Error('The judge evidence file does not contain a campaign.');
+  if (!snapshot) throw new Error('The saved campaign file does not contain a campaign.');
   if (practiceSite) await studio.load(snapshot);
   return {...snapshot,role:'judge',recorded:true,selfBooking:false};
 }
@@ -137,13 +139,17 @@ async function loadState(force) {
     }
     try { next=document.body.dataset.mode==='replay'?await getSnapshot():await api('/api/state'); }
     catch (err) {
-      if (rolePath!=='judge'||state) throw err;
+      if (rolePath!=='judge'||state||practiceSite) throw err;
       next=await getSnapshot();
     }
     if (!Array.isArray(next.campaigns)) throw new Error('Campaign records could not be read.');
     if (rolePath!=='judge' && next.role!==rolePath) throw new Error('Open the role link from the local operator launcher to access this desk.');
     if (rolePath==='judge') next.role='judge';
     state=next; stale=false;
+    if (practiceSite && location.pathname.endsWith('/my-ads') && !history.state?.campaign && !getCampaign()?.trial) {
+      activeId=state.campaigns.find(c=>c.trial)?.id;
+      if (!activeId) say('No saved bookings yet. Choose Try a booking to get started.');
+    }
     if (!getCampaign()) {
       activeId=state.campaigns[0]?.id;
       selectedSlot=null;
@@ -156,6 +162,20 @@ async function loadState(force) {
       lastRender=signature;
       if (!force && currentScreen==='stations' && byId('station-results')) updateStationList();
       else render();
+    }
+    if (practiceSite && location.pathname.endsWith('/pilot')) {
+      history.replaceState(history.state,'','./#airings');
+      render();
+      pilotDialog();
+    }
+    if (practiceSite && location.pathname.endsWith('/book')) {
+      const unknown=requestedStation&&!state.stations.some(s=>s.id===requestedStation);
+      currentScreen=unknown?'stations':'campaigns';
+      history.replaceState(null,'','./#'+screens[currentScreen].toLowerCase());
+      document.querySelector('.brand').href=viewURL('campaigns');
+      render();
+      if (unknown) say('That station is unavailable. Choose an available station to book.');
+      else openBooking(requestedStation);
     }
     if (startBooking) {
       startBooking=false;
@@ -175,7 +195,7 @@ async function loadState(force) {
     }
   } catch (err) {
     if (!state) {
-      byId('main').innerHTML='<section class="empty-panel panel"><h1>Desk unavailable</h1><p>'+esc(err.message)+'</p>'+button('refresh','Try again')+'</section>';
+      byId('main').innerHTML='<section class="empty-panel panel"><h1>Couldn’t open AirOrder</h1><p>'+esc(err.message)+'</p>'+button('refresh','Try again')+'</section>';
       byId('main').setAttribute('aria-busy','false');
     } else if (!stale) { stale=true; say('Connection interrupted. Showing the last loaded records.'); }
   }
@@ -198,10 +218,7 @@ async function boot() {
   document.querySelector('.brand').href=visitorDesk?'/#airings':viewURL('campaigns');
   document.querySelector('.skip').onclick=event=>{ event.preventDefault(); byId('main').focus(); };
   await refresh(true);
-  if (practiceSite && state && location.pathname.endsWith('/book')) {
-    history.replaceState(null,'','./#airings');
-    openBooking(requestedStation);
-  }
+
   if (!state?.recorded) pollTimer=setInterval(()=>{ if (!document.hidden) refresh(); },3000);
 }
 function renderNav() {
@@ -218,9 +235,20 @@ function screenFromURL() {
 function viewURL(key) {
   return location.pathname+location.search+'#'+screens[key].toLowerCase();
 }
+window.addEventListener('popstate',event=>{
+  const id=event.state?.campaign;
+  if (!practiceSite||!id||activeId===id||!state?.campaigns.some(c=>c.id===id)) return;
+  if (dlg.open) dlg.close();
+  activeId=id;
+  studio.remember(id);
+  selectedSlot=getCampaign().slots[0]?.id;
+  currentScreen=screenFromURL();
+  render();
+});
 window.addEventListener('hashchange',()=>{
   if (!state) return;
   const next=screenFromURL();
+  if (dlg.open) dlg.close();
   if (currentScreen===next) return;
   currentScreen=next;
   render();
@@ -240,8 +268,8 @@ function hasBookings() {
 }
 function welcome() {
   if (practiceSite) {
-    const video=document.body.dataset.video?'<a class="text-link" href="./watch.html">Watch the demo</a>':'';
-    return '<section class="welcome"><div><h1>Book radio airtime</h1><p>Pay only when your full ad plays. Try a booking with Relay FM, then listen to what aired and see where the budget went.</p><div class="heading-actions">'+bookLink()+video+'</div></div><img class="swift" src="./listener.webp" alt="" width="720" height="360"></section>';
+    const video=document.body.dataset.video?'<a class="watch-link" href="./watch.html">'+icon('play',17)+'Watch the demo <span>'+esc(document.body.dataset.duration)+'</span></a>':'';
+    return '<section class="welcome"><div><h1>Pay only for radio ads <em>that play in full.</em></h1><p>Book a spot, listen back to what aired and see what the station earned.</p><div class="heading-actions"><button class="button primary" data-action="trial-book">Try a booking '+icon('arrow',17)+'</button>'+video+'</div></div><img class="swift" src="./listener.webp" alt="" width="720" height="360"></section>';
   }
   const replay=state.recorded;
   const title=replay?'Replay a radio campaign':'Book radio airtime';
@@ -255,14 +283,21 @@ function intro(c) {
   const showWelcome=publicView&&airings&&!c?.trial;
   let controls='';
   if (state.campaigns.length>1) {
-    controls='<label class="campaign-switch"><span class="sr-only">Select campaign</span><select id="campaign-select" class="select">'+state.campaigns.map(x=>'<option value="'+esc(x.id)+'"'+(String(x.id)===String(activeId)?' selected':'')+'>'+esc(practiceSite?(x.trial?'My booking · ':'Fiber example · '):'')+esc(x.name)+'</option>').join('')+'</select></label>';
+    controls='<label class="campaign-switch"><span class="sr-only">Select campaign</span><select id="campaign-select" class="select">'+state.campaigns.map(x=>'<option value="'+esc(x.id)+'"'+(String(x.id)===String(activeId)?' selected':'')+'>'+esc(practiceSite?(x.trial?'My booking · ':'Recorded · '):'')+esc(x.name)+'</option>').join('')+'</select></label>';
   }
   if (c&&!showWelcome) controls+=bookLink();
   if (!c) return showWelcome?welcome():'<header class="folio"><h1>'+esc(airings&&state.role==='advertiser'?'My bookings':screens[currentScreen])+'</h1></header>';
   const parts=c.name.split(' · '), title=airings?parts[0]:'Payments';
   const date=c.slots?.length?shortDate(c.slots[0].start):'';
   const context=[airings?parts.slice(1).join(' · '):c.name,c.station,date].filter(Boolean).join(' · ');
-  const note=c.trial?'Practice booking · Simulated payments · '+studio.storageNote():publicView?(state.recorded?'Recorded example':'Example campaign')+' · '+state.network:visitorDesk?'My bookings':desks[state.role];
+  const note=c.trial?'Booking preview':publicView?'Recorded campaign':visitorDesk?'My bookings':desks[state.role];
+  if (showWelcome && state.recorded) {
+    const count=c.slots.filter(s=>s.outcome==='heard').length;
+    const summary=c.slots.length===3&&count===1?'Three spots booked. One played in full.':count+' of '+c.slots.length+' spots played in full.';
+    return welcome()+'<header class="example"><div><p class="dateline">Recorded campaign</p><h2>'+esc(title)+'</h2></div>'+
+      '<div class="caption"><strong>'+esc(c.station)+'</strong> · '+esc(date)+'<p>'+esc(summary)+'</p></div>'+
+      (controls?'<div class="actions">'+controls+'</div>':'')+'</header>';
+  }
   const tag=showWelcome?'h2':'h1';
   return (showWelcome?welcome():'')+'<header class="folio"><div><p class="dateline">'+esc(note)+'</p><'+tag+'>'+esc(title)+'</'+tag+'><p class="byline">'+esc(context)+'</p></div>'+(controls?'<div class="actions">'+controls+'</div>':'')+'</header>';
 }
@@ -279,7 +314,7 @@ function loadCatalog() {
   }).catch(()=>{catalogError='The public station list could not be loaded.';}).finally(()=>{catalogTask=null;updateStationList();});
 }
 function directory() {
-  return '<header class="directory-head"><h1>Stations</h1><p>'+(practiceSite?'Try a booking with Relay FM. The other stations are listed for reference.':'Choose where your ad will air. Each booking goes to one available station.')+'</p></header>'+
+  return '<header class="directory-head"><h1>Stations</h1><p>'+(practiceSite?'Try a booking with Relay FM or listen live to Power 181.':'Choose where your ad will air. Each booking goes to one available station.')+'</p>'+pilotLink()+'</header>'+
     '<div class="directory-tools"><label class="search-field">'+icon('inspect',18)+'<input type="search" id="station-search" aria-label="Search stations" placeholder="Search by station, city or province" value="'+esc(stationSearch)+'"></label>'+
     '<label class="filter-field"><span class="sr-only">Station availability</span><select id="station-filter" class="select">'+[['all','All stations'],['available','Available'],['unavailable','Unavailable']].map(([value,label])=>'<option value="'+value+'"'+(stationFilter===value?' selected':'')+'>'+label+'</option>').join('')+'</select></label></div>'+
     '<p id="station-count" aria-live="polite"></p><ul id="station-results" class="station-list"></ul><div id="station-more"></div><p id="station-source"></p>';
@@ -299,8 +334,9 @@ function updateStationList() {
   const shown=filtered.slice(0,stationLimit);
   byId('station-count').textContent=catalog?((stationSearch.trim()||stationFilter!=='all')?filtered.length+' matching station'+(filtered.length===1?'':'s'):all.length+' stations · '+offered.length+' available'):catalogError||'Loading station directory…';
   list.innerHTML=shown.map(s=>{
-    const place=s.available?(s.location||'Local demo station'):[s.callSign,s.city,s.region].filter(Boolean).join(' · ');
-    const status=s.available?(practiceSite?'Available for practice':state.recorded?'Available in local app':'Available'):'Unavailable';
+    const place=s.available?(s.id==='relay'?'Internet radio':s.location||'Radio station'):[s.callSign,s.city,s.region].filter(Boolean).join(' · ');
+    if (s.id==='power181'&&!s.available) return '<li class="station-row monitor-row"><div class="station-name"><span class="station-icon">'+icon('evidence',22)+'</span><div><strong>181.FM Power 181</strong><small>Top 40 · United States</small></div></div><span class="availability">Monitoring only</span>'+button('monitor-live','Check live audio')+'</li>';
+    const status=s.available?(practiceSite?'Preview':state.recorded?'Listed':'Available'):'Unavailable';
     return '<li class="station-row'+(s.available?' bookable':'')+'"><div class="station-name">'+(s.available?'<span class="station-icon">'+icon('radio',23)+'</span>':'')+'<div><strong>'+esc(s.name)+'</strong><small>'+esc(place)+'</small></div></div><span class="availability">'+(s.available?'<i aria-hidden="true"></i>':'')+status+'</span>'+(s.available?bookLink(s.id):'')+'</li>';
   }).join('');
   if (catalog && !shown.length) list.innerHTML='<li class="no-results">No stations match. Try another name or change the availability filter.</li>';
@@ -329,7 +365,7 @@ function actionBanner(c) {
     controls=button('decision','Authorize budget','shield','primary','authorize');
   } else if (c.status==='accepted'&&c.authorized&&state.role==='station' && c.slots.length && new Date(c.slots[0].start)>new Date() && c.stationId==='relay' && c.broadcastAvailable!==false) {
     if (c.broadcastScheduled) {
-      title=c.broadcastMode==='demo'?'Demo broadcast scheduled':'Airings scheduled';
+      title='Airings scheduled';
       body='The first booked slot starts at '+utc(c.slots[0].start)+'.';
     } else {
       title='Ready to schedule';
@@ -342,29 +378,43 @@ function actionBanner(c) {
   }
   return title?'<div class="state-banner"><div><strong>'+esc(title)+'</strong><p>'+esc(body)+'</p></div><div class="actions">'+controls+'</div></div>':'';
 }
-function monitor(c) {
-  const slot=getSlot(c), hasClip=!!safeURL(slot?.clip);
-  const preview=!hasClip&&!c.slots.some(s=>safeURL(s.clip));
-  const url=safeURL(hasClip?slot.clip:preview?c.creative?.url:null);
-  const title=hasClip?'Airing '+slot.number:preview?'Original ad':'Awaiting recording';
-  const detail=hasClip?outcomeLabels[slot.outcome]||slot.outcome:c.creative?.name||'';
-  if (!url) return '<p class="player-empty">The listener recording will appear here after airtime.</p>';
-  return '<section class="transport" aria-label="Audio player"><div class="transport-head"><span>'+icon('evidence',16)+(hasClip?'Listener recording':'Ad preview')+'</span><span class="counter" id="player-time">0:00</span></div>'+
-    '<div id="player-line" class="player-line" data-src="'+esc(url)+'"><button type="button" class="play" id="play-audio" aria-label="Play audio">'+icon('play',21)+'</button><div class="track-title"><strong>'+esc(title)+'</strong><small>'+esc(detail)+'</small></div><div class="wave"><canvas id="wave" aria-hidden="true"></canvas><input type="range" id="seek" aria-label="Audio position" min="0" max="1000" value="0" step="1"></div></div><p id="player-error" class="monitor-error" role="status"></p></section>';
-}
+
 const categories=[['earned','Paid to station'],['available','Available'],['held','Held on Fiber'],['reserved','Reserved locally'],['fees','Routing fees']];
-function metrics(items) {
-  return '<dl class="metrics">'+items.map(([label,amount,unit])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(amount)+(unit?' <small>'+esc(unit)+'</small>':'')+'</dd></div>').join('')+'</dl>';
+function budget(c) {
+  const t=c.totals||{}, held=(t.held??0)+(t.reserved??0);
+  const closed=c.slots.every(s=>['paid','released','void'].includes(s.payment));
+  const items=[[c.authorized?'authorized':'proposed',c.cap],['paid',t.earned],[closed?'retained':'available',t.available],['held',held]];
+  if (t.fees) items.push(['routing fees',t.fees]);
+  return '<div class="budget"><strong>'+esc(c.asset)+'</strong><dl class="metrics">'+items.map(([label,amount])=>'<div><dt>'+label+'</dt><dd>'+units(amount)+'</dd></div>').join('')+'</dl></div>';
+}
+const silentClips=new Set(), verifiedCuts=new Set();
+function decision(s) {
+  const silent=s.outcome==='missed'&&s.coverage===1&&silentClips.has(s.digest);
+  const result=silent?'Silence':s.outcome==='shortened'&&s.matchedSeconds!=null?
+    (verifiedCuts.has(s.digest)?'Cut short after '+seconds(s.matchedSeconds):seconds(s.matchedSeconds)+' matched'):s.outcome==='heard'?'Played in full':outcomeLabels[s.outcome]||s.outcome;
+  const reason=s.reviewDecision==='cancel'?'Reviewer cancelled payment':
+    s.outcome==='unverified'&&s.payment==='held'?'Listener offline · Review required':
+    s.payment==='released'&&s.outcome==='missed'?'Hold released automatically':
+    s.payment==='paid'?seconds(s.matchedSeconds)+' matched · Paid':
+    s.payment==='held'&&s.outcome!=='scheduled'?'Awaiting review':paymentLabels[s.payment]||s.payment;
+  return {result,reason};
 }
 function airingRows(c,money=false) {
   const rows=c.slots.map(s=>{
-    const selected=s.id===selectedSlot, playable=!!safeURL(s.clip);
-    const play=playable?'<button type="button" class="row-play" data-action="listen" data-id="'+esc(s.id)+'" aria-label="Play airing '+esc(s.number)+'">'+icon('play',15)+'</button>':'<span class="row-wait">'+icon('clock',17)+'</span>';
-    const details='<button type="button" class="row-detail" data-action="inspect" data-id="'+esc(s.id)+'" aria-label="'+(money?'Receipt':'Details')+' for airing '+esc(s.number)+'">'+(money?'Receipt':'Details')+'</button>';
-    const match=s.matchedSeconds!=null?' <small>'+seconds(s.matchedSeconds)+' matched</small>':'';
-    return '<li class="air-row'+(selected&&!money?' selected':'')+'"><div class="track-id">'+(money?'':play)+'<div><strong>Airing '+esc(s.number)+'</strong><time datetime="'+esc(s.start)+'" title="'+esc(localDate(s.start))+'">'+esc(utc(s.start))+'</time></div></div><div class="outcome">'+chip(s.outcome,outcomeLabels)+match+'</div><div class="settlement">'+(money?'<b>'+units(s.payment==='paid'?s.amount:0)+' '+esc(c.asset)+'</b>':'')+chip(s.payment,paymentLabels)+'</div>'+details+'</li>';
+    const playable=!!safeURL(s.clip), selected=playable&&s.id===selectedSlot&&!money;
+    const {result,reason}=decision(s);
+    const play=playable?'<button type="button" class="row-play" data-action="listen" data-id="'+esc(s.id)+'" aria-label="Play airing '+esc(s.number)+'">'+icon('play',16)+'</button>':'<span class="row-wait">'+icon('clock',17)+'</span>';
+    const linkName=money||state.recorded&&s.receipt||c.trial&&c.finished&&s.payment!=='held'?'Receipt':'Details';
+    const details='<button type="button" class="row-detail" data-action="inspect" data-id="'+esc(s.id)+'" aria-label="'+linkName+' for airing '+esc(s.number)+'">'+linkName+icon('arrow',15)+'</button>';
+    const label='<strong>Airing '+esc(s.number)+'</strong><time datetime="'+esc(s.start)+'" title="'+esc(localDate(s.start))+'">'+esc(utc(s.start))+'</time>';
+    const select=money||!playable?'<div>'+label+'</div>':'<button type="button" data-action="select-airing" data-id="'+esc(s.id)+'" aria-pressed="'+selected+'">'+label+'</button>';
+    const tone={heard:'good',shortened:'warn',unverified:'warn'}[s.outcome]||'';
+    return '<li data-payment="'+esc(s.payment)+'" class="air-row'+(selected?' selected':'')+'"><div class="track-id">'+(money?'':play)+select+'</div>'+
+      '<div class="outcome '+tone+'"><strong>'+esc(result)+'</strong><small>'+esc(reason)+'</small></div>'+
+      (!money&&s.outcome==='shortened'?'<button class="jump-row" type="button" hidden>'+icon('cut',15)+'Jump to cut</button>':'')+
+      '<div class="settlement"><b>'+units(s.payment==='paid'?s.amount:0)+' <span>'+esc(c.asset)+'</span></b></div>'+details+'</li>';
   }).join('');
-  return '<div class="register'+(money?' money-view':'')+'"><div class="row-head" aria-hidden="true"><span>Airing / UTC</span><span>Recording</span><span>'+(money?'Station earnings':'Payment')+'</span><span></span></div><ol>'+rows+'</ol></div>';
+  return '<div class="register'+(money?' money-view':'')+'"><div class="row-head" aria-hidden="true"><span>Airing / UTC</span><span>What aired</span><span>Station earned</span><span></span></div><ol>'+rows+'</ol></div>';
 }
 function heading(title,description='',actions='') {
   return '<div class="section-heading"><div><h2>'+esc(title)+'</h2>'+(description?'<p>'+esc(description)+'</p>':'')+'</div><div class="actions">'+actions+'</div></div>';
@@ -377,34 +427,49 @@ function csvButton(c) {
 }
 function terms(c) {
   const response=state.role==='judge'?fact('Station response',chip(c.status,stateLabels)):'';
-  const body='<div class="detail-grid"><div><h3>Booking terms</h3><dl class="facts">'+response+fact('Budget',c.authorized?'Approved':'Awaiting approval')+
+  const body='<div class="detail-grid"><div><h3>Booking terms</h3><dl class="facts">'+response+fact('Budget',c.status==='declined'?'Declined':c.authorized?'Approved':'Awaiting approval')+
     fact('Price per airing',units(c.price)+' '+esc(c.asset))+fact('Maximum routing fee per airing',units(c.feeCap)+' '+esc(c.asset))+'</dl>'+
-    (c.terms?'<p>'+esc(c.terms)+'</p>':'')+'<details><summary>Order version</summary><p class="fact-hash">'+esc(c.version??'—')+'</p></details></div>'+
+    '<p>Your spending cap includes all airings and routing fees.</p>'+(c.terms?'<p>'+esc(c.terms)+'</p>':'')+'<details><summary>Order version</summary><p class="fact-hash">'+esc(c.version??'Unavailable')+'</p></details></div>'+
     '<div><h3>Original ad</h3><p>'+esc(c.creative?.name||'Approved recording')+' · '+seconds(c.creative?.duration)+'</p>'+audioTag(c.creative?.url,'Play the original ad')+
-    (c.trial?'':'<p>The proposed pilot fee is C$20. The demo has received C$0 in service fees.</p>')+'</div></div>';
+    '<p>One listening point checks what reached it. It cannot measure audience size. A gap in coverage needs review. Recorded silence releases the hold automatically.</p>'+'</div></div>';
   return '<details class="panel disclosure" id="booking-details"><summary>Booking terms and original ad</summary>'+body+'</details>';
 }
-function renderCampaign(c) {
-  if (c.trial) {
-    return actionBanner(c)+metrics([['Station earnings',units(c.totals.earned),'demo CKB'],['On hold',units(c.totals.held),'demo CKB'],['Available',units(c.totals.available),'demo CKB']])+
-      '<section class="section">'+heading(c.finished?'Airing log':'Booked schedule','','<a class="text-link" href="'+esc(viewURL('receipts'))+'">See all payments</a>')+monitor(c)+airingRows(c)+'</section>'+terms(c);
+function campaignTools(c) {
+  const storage=c.trial?'<span>'+esc(studio.storageNote())+'</span>':'';
+  return '<div class="campaign-tools">'+storage+'<div class="actions">'+button('copy-brief','Copy campaign brief','copy','subtle')+pilotLink()+'</div></div>';
+}
+async function copyBrief() {
+  const c=getCampaign();
+  const lines=['Campaign: '+c.name,'Station: '+c.station,'Ad length: '+seconds(c.creative?.duration),
+    'Schedule (UTC):',...c.slots.map(s=>'  '+utc(s.start,true)),
+    'Per full airing: '+units(c.price)+' '+c.asset,'Spending cap: '+units(c.cap)+' '+c.asset,
+    'Maximum routing fee per airing: '+units(c.feeCap)+' '+c.asset,
+    c.trial?'Booking preview. No airtime reserved.':'Confirm rates and availability with the station.'];
+  const brief=lines.join('\n');
+  try { await navigator.clipboard.writeText(brief); say('Campaign brief copied.'); }
+  catch {
+    dialogView('Copy campaign brief','<div class="dialog-body"><p>Select the text and copy it to your clipboard.</p><textarea id="brief" aria-label="Campaign brief" rows="12" readonly>'+esc(brief)+'</textarea></div>',button('close','Done'));
+    byId('brief').select();
   }
-  const status=state.role!=='judge'?'<p class="booking-state">Station response '+chip(c.status,stateLabels)+'</p>':'';
-  return actionBanner(c)+(c.status==='offered'?'':status)+metrics([['Airings booked',String(c.slots.length),''],['Paid to station',units(c.totals?.earned),c.asset],['Available budget',units(c.totals?.available),c.asset]])+
-    '<section class="section">'+heading('Airing log','','<a class="text-link" href="'+esc(viewURL('receipts'))+'">See all payments</a>')+monitor(c)+airingRows(c)+'</section>'+terms(c);
+}
+function renderCampaign(c) {
+  const status=state.role!=='judge'&&c.status!=='offered'?'<p class="booking-state">Station response '+chip(c.status,stateLabels)+'</p>':'';
+  const title=c.status==='declined'?'Declined schedule':c.trial&&!c.finished?'Booked schedule':'Airing log';
+  return actionBanner(c)+status+'<section class="log" aria-label="'+title+'">'+monitor(c)+
+    '<div class="log-head"><h2>'+title+'</h2><a class="text-link" href="'+esc(viewURL('receipts'))+'">See all payments '+icon('arrow',15)+'</a></div>'+
+    airingRows(c)+budget(c)+'</section>'+campaignTools(c)+terms(c);
 }
 function renderReceipts(c) {
   const t=c.totals||{};
-  if (c.trial) {
-    return metrics([['Station earnings',units(t.earned),c.asset],['On hold',units(t.held),c.asset],['Available',units(t.available),c.asset]])+
-      '<section class="section">'+heading('Budget breakdown','Spending cap of '+units(c.cap)+' demo CKB · Zero routing fees',csvButton(c))+airingRows(c,true)+'</section>'+
-      '<div class="state-banner"><div><strong>Simulated payments</strong><p>See both nodes’ receipts from the recorded Northline campaign.</p></div>'+button('practice','View Fiber receipts','','','example')+'</div>';
-  }
   const ledger=categories.map(([k,label])=>fact(label,units(t[k])+' '+esc(c.asset))).join('');
-  return metrics([[c.authorized?'Approved budget':'Proposed budget',units(c.cap),c.asset],['Paid to station',units(t.earned),c.asset],['Still available',units(t.available),c.asset]])+
-    '<section class="section">'+heading('Receipts by airing','',csvButton(c))+airingRows(c,true)+'</section><details class="disclosure" id="payment-breakdown"><summary>Budget breakdown</summary><div class="detail-grid"><div><h3>Allocation</h3><dl class="facts">'+ledger+'</dl></div><div><h3>Payment network</h3><dl class="facts">'+fact('Network',esc(state.network))+fact('Node status',esc(state.fiberStatus||'Awaiting confirmation'))+fact('Booked price',units(c.price)+' '+esc(c.asset)+' per airing')+'</dl></div></div></details><p class="funds-note">Payments use development '+esc(c.asset)+'.</p>';
+  const fee=t.fees?'Routing fees total '+units(t.fees)+' '+c.asset+'.':'No routing fees.';
+  const detail=units(c.price)+' '+c.asset+' per full airing. '+fee;
+  return budget(c)+'<section class="section">'+heading(c.trial?'Budget breakdown':'Receipts by airing',detail,csvButton(c))+airingRows(c,true)+'</section>'+
+    (c.trial?'<div class="state-banner"><div><strong>Northline Coffee</strong><p>Compare the station’s invoices with the advertiser’s payments.</p></div>'+button('practice','View Fiber receipts','','','example')+'</div>':
+    '<details class="disclosure" id="payment-breakdown"><summary>Budget breakdown</summary><div class="detail-grid"><div><h3>Allocation</h3><dl class="facts">'+ledger+'</dl></div><div><h3>Payment network</h3><dl class="facts">'+fact('Network',esc(state.network==='Local devnet'?'Fiber · Devnet':state.network))+fact('Node status',esc(state.fiberStatus||'Awaiting confirmation'))+fact('Booked price',units(c.price)+' '+esc(c.asset)+' per airing')+'</dl></div></div></details>')+campaignTools(c);
 }
-function render() {
+function render(seekTo=0) {
+  if (practiceSite&&activeId&&history.state?.campaign!==activeId) history.replaceState({campaign:activeId},'');
   renderNav();
   const c=getCampaign();
   const openDetails=[...byId('main').querySelectorAll('details[open][id]')].map(el=>el.id);
@@ -425,112 +490,19 @@ function render() {
   byId('main').dataset.role=state.role;
   if (currentScreen==='stations') { updateStationList(); loadCatalog(); }
   byId('main').setAttribute('aria-busy','false');
-  document.title=screens[currentScreen]+(c?' · '+c.name:'')+' · AirOrder';
+  document.title=practiceSite&&!c?.trial&&currentScreen==='campaigns'?'AirOrder · Book and verify internet radio ads':
+    screens[currentScreen]+(c&&currentScreen!=='stations'?' · '+c.name:'')+' · AirOrder';
   if (previousCampaign===String(activeId) && previousScreen===currentScreen) {
     for (const id of openDetails) if (byId(id)) byId(id).open=true;
   }
   byId('main').dataset.campaign=String(activeId);
   byId('main').dataset.screen=currentScreen;
-  setupPlayer();
+  setupPlayer(seekTo);
+  if (c && currentScreen!=='stations') configureRows(c);
   if (focusKey) [...byId('main').querySelectorAll('[data-action]')].find(el=>el.dataset.action===focusKey[0]&&el.dataset.id===focusKey[1])?.focus({preventScroll:true});
 }
 
-async function loadWave(url,gen) {
-  const canvas=byId('wave');
-  if (!canvas) return;
-  let peaks=waveCache.get(url);
-  if (!peaks) {
-    let context;
-    try {
-      const response=await fetch(url,{credentials:rolePath==='judge'?'omit':'same-origin'});
-      if (!response.ok) return;
-      const raw=await response.arrayBuffer();
-      if (gen!==playerGeneration || raw.byteLength>16*1024*1024) return;
-      const OfflineContext=window.OfflineAudioContext||window.webkitOfflineAudioContext;
-      if (!OfflineContext) return;
-      context=new OfflineContext(1,1,16000);
-      const decoded=await context.decodeAudioData(raw);
-      durations.set(url,decoded.duration);
-      const samples=decoded.getChannelData(0);
-      peaks=[];
-      const count=200;
-      const stride=Math.max(1,Math.floor(samples.length/count));
-      for (let i=0;i<count;i++) {
-        let sum=0,n=0;
-        for (let j=i*stride;j<Math.min(samples.length,(i+1)*stride);j+=4) { sum+=samples[j]*samples[j]; n++; }
-        peaks.push(Math.sqrt(sum/Math.max(1,n)));
-      }
-      if (waveCache.size>=10) waveCache.delete(waveCache.keys().next().value);
-      waveCache.set(url,peaks);
-    } catch { return; }
-  }
-  if (gen!==playerGeneration) return;
-  const rect=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
-  canvas.width=Math.max(1,Math.round(rect.width*dpr));
-  canvas.height=Math.max(1,Math.round(rect.height*dpr));
-  const ctx=canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.scale(dpr,dpr);
-  const step=rect.width/peaks.length, scale=Math.max(.08,...peaks);
-  const played=player?.duration? player.currentTime/player.duration:0;
-  peaks.forEach((p,i)=>{
-    const height=Math.max(1,Math.min(rect.height-6,p/scale*(rect.height-8)));
-    ctx.fillStyle=i/peaks.length<played?'#f4b488':'#bac9c8';
-    ctx.fillRect(i*step,(rect.height-height)/2,Math.max(1,step*.63),height);
-  });
-}
-function syncPlayer() {
-  const btn=byId('play-audio'), seek=byId('seek'), time=byId('player-time');
-  document.body.classList.toggle('listening',!!(btn&&player&&!player.paused));
-  if (!btn||!player) return;
-  const playing=!player.paused;
-  const label=playing?'Pause audio':'Play audio';
-  if (btn.getAttribute('aria-label')!==label) {
-    btn.innerHTML=icon(playing?'pause':'play',21);
-    btn.setAttribute('aria-label',label);
-  }
-  for (const row of document.querySelectorAll('[data-action=listen]')) {
-    const active=playing&&row.dataset.id===String(selectedSlot);
-    const slot=getSlot(getCampaign(),row.dataset.id);
-    const rowLabel=(active?'Pause':'Play')+' airing '+slot.number;
-    if (row.getAttribute('aria-label')!==rowLabel) {
-      row.innerHTML=icon(active?'pause':'play',15);
-      row.setAttribute('aria-label',rowLabel);
-    }
-  }
-  const duration=Number.isFinite(player.duration)?player.duration:durations.get(player.src), t=player.currentTime||0;
-  seek.disabled=!Number.isFinite(player.duration);
-  seek.value=duration?Math.round(t/duration*1000):0;
-  seek.setAttribute('aria-valuetext',elapsed(t)+' of '+elapsed(duration));
-  time.textContent=elapsed(t)+' / '+(duration==null?'–:––':elapsed(duration));
-  if (waveCache.has(player.src)) loadWave(player.src,playerGeneration);
-}
-function setupPlayer() {
-  const line=byId('player-line');
-  ++playerGeneration;
-  if (!line) document.body.classList.remove('listening');
-  if (!line || player?.src!==line.dataset.src) {
-    if (player) { player.pause(); player.removeAttribute('src'); player.load(); player=null; }
-    if (!line) return;
-    player=new Audio();
-    player.preload='metadata';
-    ['loadedmetadata','timeupdate','pause','play','ended'].forEach(e=>player.addEventListener(e,syncPlayer));
-    const current=player;
-    player.addEventListener('error',()=>{ if (current===player && byId('player-error')) byId('player-error').textContent='Audio could not be loaded. Refresh to retry.'; });
-    player.src=line.dataset.src;
-  }
-  byId('play-audio').onclick=async()=>{
-    try {
-      if (player.paused) {
-        document.querySelectorAll('audio').forEach(a=>a.pause());
-        await player.play();
-      } else player.pause();
-    } catch { byId('player-error').textContent='Playback failed. Check that the recording is available.'; }
-  };
-  byId('seek').oninput=e=>{ if (Number.isFinite(player.duration)) { player.currentTime=Number(e.target.value)/1000*player.duration; syncPlayer(); } };
-  syncPlayer();
-  loadWave(line.dataset.src,playerGeneration);
-}
+
 function dialogView(title,body,foot='') {
   player?.pause();
   byId('main').querySelectorAll('audio').forEach(a=>a.pause());
@@ -539,6 +511,7 @@ function dialogView(title,body,foot='') {
   dlg.scrollTop=0;
 }
 dlg.addEventListener('close',()=>{
+  stopWindow?.('Stopped.');
   dlg.querySelectorAll('audio').forEach(a=>a.pause());
   if (bookingCreative?.localURL) URL.revokeObjectURL(bookingCreative.localURL);
   bookingCreative=null; bookingUpload++;
@@ -571,9 +544,10 @@ function openAiring(id) {
   const network=s.receipt?fact('Station invoice',esc(s.receipt.stationStatus))+fact('Buyer payment',esc(s.receipt.buyerStatus)):'';
   const payment='<div class="panel detail-box"><h3>Payment</h3><dl class="facts">'+fact('Status',chip(s.payment,paymentLabels))+fact('Paid to station',units(s.payment==='paid'?s.amount:0)+' '+esc(c.asset))+fact('Booked price',units(s.amount)+' '+esc(c.asset))+fact('Routing fee',units(s.fee)+' '+esc(c.asset))+network+
     (s.heldAt?fact('Funds held at',esc(utc(s.heldAt,true))):'')+'</dl>'+receipt+hash+history+'</div>';
-  const money=currentScreen==='receipts';
-  const simulation=c.trial?'<p class="muted">Practice booking · Simulated payment</p>':'';
-  dialogView('Airing '+s.number+(money?' receipt':' details'),'<div class="dialog-body">'+simulation+(money?payment+review+audio+form:audio+review+form+payment)+'</div>',button('close','Done'));
+  const money=currentScreen==='receipts'||state.recorded&&s.receipt||c.trial&&c.finished&&s.payment!=='held';
+  const {result,reason}=decision(s);
+  const summary='<p class="receipt-intro">'+esc(result)+' · '+esc(reason)+'</p>';
+  dialogView('Airing '+s.number+(money?(c.trial?' receipt preview':' receipt'):' details'),'<div class="dialog-body">'+summary+(money?payment+review+audio+form:audio+form+review+payment)+'</div>',button('close','Done'));
 }
 function scheduleValue(offset=600) { return new Date(Date.now()+offset*1000).toISOString().slice(0,19); }
 function slotInput(value) {
@@ -586,8 +560,8 @@ function openBooking(stationId='') {
     return;
   }
   bookingCreative={id:'demo'};
-  const stations=(state.stations||[]).map(s=>'<option value="'+esc(s.id)+'"'+(s.id===stationId?' selected':'')+'>'+esc(s.name)+(s.id==='relay'?' · demo':'')+'</option>').join('');
-  const note=practiceSite?'<p class="practice-note">Try both sides of a booking. Audio stays in this browser. Airtime and payments are simulated.</p>':'';
+  const stations=(state.stations||[]).map(s=>'<option value="'+esc(s.id)+'"'+(s.id===stationId?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+  const note=practiceSite?'<p class="practice-note">This preview won’t reserve airtime or charge you.</p>':'';
   const schedule='<fieldset class="wide"><legend>When should the ad air?</legend><p class="form-hint">Enter each start time in UTC. The listener checks the next 36 seconds.</p><div id="slot-inputs">'+[600,642,684].map(n=>slotInput(scheduleValue(n))).join('')+'</div>'+button('add-slot','Add airing','plus')+'</fieldset>';
   const name=practiceSite?'My radio ad '+state.campaigns.length:'';
   dialogView('Book an ad','<form id="book-form"><div class="dialog-body">'+note+'<div class="form-grid">'+
@@ -595,10 +569,10 @@ function openBooking(stationId='') {
     '<label class="field">Station<select name="stationId" class="select" required>'+stations+'</select></label>'+
     '<div class="wide panel detail-box"><h3>Your ad</h3><p id="creative-label">Sample radio ad · 30 seconds</p><div id="creative-preview">'+audioTag(practiceSite?'./creative.wav':'/media/demo.wav','Play the sample ad')+'</div><label class="field" style="margin-top:10px">Choose a different ad<input name="upload" type="file" accept="audio/*"><small>Use a 30-second audio file, up to 10 MiB.</small></label><button type="button" class="button" id="use-sample" data-action="use-sample" hidden>Use sample ad</button></div>'+
     (practiceSite?'<details class="wide practice-times"><summary id="times-label"></summary>'+schedule+'</details>':schedule)+
-    '<label class="field">Price per airing (CKB)<input name="price" inputmode="decimal" required value="1"></label><label class="field">Total spending cap (CKB)<input name="cap" inputmode="decimal" required value="3"></label>'+
+    '<label class="field">Price per airing (CKB)<input name="price" inputmode="decimal" required value="1"></label><label class="field">Spending cap (CKB)<input name="cap" inputmode="decimal" required value="3"></label>'+
     (practiceSite?'<input type="hidden" name="feeCap" value="0"><output class="wide" id="practice-cost" aria-live="polite"></output>':
-      '<label class="field">Maximum fee per airing (CKB)<input name="feeCap" inputmode="decimal" required value="0"></label><p class="form-hint">This booking uses development CKB. You approve the budget after the station accepts.</p>')+
-    '</div><p class="form-error" id="form-error" role="alert" hidden></p></div><div class="dialog-foot">'+button('close','Cancel')+'<button class="button primary" id="send-order" type="submit">'+(practiceSite?'Send to demo station':'Send order to station')+'</button></div></form>');
+      '<label class="field">Maximum routing fee per airing (CKB)<input name="feeCap" inputmode="decimal" required value="0"></label><p class="form-hint">Approve the budget after the station accepts.</p>')+
+    '</div><p class="form-error" id="form-error" role="alert" hidden></p></div><div class="dialog-foot">'+button('close','Cancel')+'<button class="button primary" id="send-order" type="submit">'+(practiceSite?'Review as station':'Send order to station')+'</button></div></form>');
   if (practiceSite) updateEstimate();
   else dlg.querySelector('[name=name]').focus();
 }
@@ -612,7 +586,7 @@ function updateEstimate() {
     if (!Number.isSafeInteger(total)) throw Error();
     const cost=units(total).replaceAll(',','');
     if (!form.elements.cap.dataset.custom) form.elements.cap.value=cost;
-    byId('practice-cost').textContent=times.length+' × '+units(price)+' = '+units(total)+' demo CKB if every airing plays in full.';
+    byId('practice-cost').textContent=times.length+' × '+units(price)+' = '+units(total)+' CKB if all airings play in full.';
   } catch { byId('practice-cost').textContent='Enter a valid price to see the total.'; }
 }
 function errorInForm(message) {
@@ -668,7 +642,7 @@ async function recordOrder(form) {
   if (starts.some((d,i)=>i && d-starts[i-1]<36000)) throw new Error('Leave at least 36 seconds between airing starts.');
   const price=readAmount(fields.get('price')),cap=readAmount(fields.get('cap')),feeCap=readAmount(fields.get('feeCap'));
   if (price<=0||cap<=0) throw new Error('Price and spending cap must be greater than zero.');
-  if ((BigInt(price)+BigInt(feeCap))*BigInt(starts.length)>BigInt(cap)) throw new Error('The order exceeds the spending cap. Include each airing and its fee allowance.');
+  if ((BigInt(price)+BigInt(feeCap))*BigInt(starts.length)>BigInt(cap)) throw new Error('The spending cap must cover all booked airings and any routing fees. Increase it or remove an airing.');
   const name=String(fields.get('name')).trim();
   if (!name) throw new Error('Enter a campaign name.');
   const order={name,stationId:fields.get('stationId'),creativeId:bookingCreative.id,starts:starts.map(d=>d.toISOString()),price,cap,feeCap};
@@ -700,7 +674,9 @@ async function submitDecision(action,btn) {
 document.addEventListener('submit',async e=>{
   if (!['book-form','review-form'].includes(e.target.id)) return;
   e.preventDefault();
-  const submit=e.target.querySelector('[type=submit]'); submit.disabled=true;
+  const submit=e.target.querySelector('[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled=true;
   try { if (e.target.id==='book-form') await recordOrder(e.target); else await sendReview(e.target); }
   catch (err) { errorInForm(err.message); submit.disabled=false; }
 });
@@ -719,7 +695,10 @@ document.addEventListener('change',e=>{
   }
   if (e.target.id==='campaign-select') {
     activeId=e.target.value;
-    if (practiceSite) studio.remember(activeId);
+    if (practiceSite) {
+      history.pushState({campaign:activeId},'',viewURL(currentScreen));
+      studio.remember(activeId);
+    }
     const c=getCampaign();
     selectedSlot=(c?.slots?.find(s=>s.clip)||c?.slots?.[0])?.id;
     render();
@@ -751,8 +730,14 @@ document.addEventListener('click',e=>{
     byId('book-form').elements.upload.focus();
     btn.hidden=true;
   }
+  if (action==='copy-brief') copyBrief();
+  if (action==='select-airing') {
+    player?.pause();
+    selectedSlot=id; sourceMode='listener'; render();
+    if (document.querySelector('.transport')?.getBoundingClientRect().top<0) document.querySelector('.transport').scrollIntoView({block:'center'});
+  }
   if (action==='listen') {
-    if (String(selectedSlot)!==id) { selectedSlot=id; render(); }
+    if (String(selectedSlot)!==id||sourceMode!=='listener') { sourceMode='listener'; selectedSlot=id; render(); }
     byId('play-audio')?.click();
   }
   if (action==='inspect') openAiring(id);
@@ -774,6 +759,5 @@ document.addEventListener('click',e=>{
     updateEstimate();
   }
 });
-window.addEventListener('resize',()=>{ if (player&&waveCache.has(player.src)) loadWave(player.src,playerGeneration); });
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden && state && !state.recorded) refresh(); });
 boot();

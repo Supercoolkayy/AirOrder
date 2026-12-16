@@ -20,6 +20,8 @@ const studio = (() => {
 
   function hydrate(record) {
     const c = structuredClone(record);
+    // Earlier browser bookings stored the display label in the currency field.
+    if (c.trial && c.asset === 'demo CKB') c.asset = 'CKB';
     if (c.creative.blob) c.creative.url = asURL(c.creative.blob);
     for (const slot of c.slots) if (slot.audio) slot.clip = asURL(slot.audio);
     return c;
@@ -44,7 +46,7 @@ const studio = (() => {
     } catch {
       database = null;
     }
-    try { activeId = sessionStorage.getItem(sessionKey); } catch {}
+    try { activeId = history.state?.campaign || sessionStorage.getItem(sessionKey); } catch {}
   }
 
   function allocation(c) {
@@ -90,11 +92,13 @@ const studio = (() => {
 
   function select(id, screen = 'campaigns') {
     if (dlg.open) dlg.close();
+    const changing = activeId !== id;
     activeId = id;
     remember(id);
     selectedSlot = getCampaign().slots[0]?.id;
     currentScreen = screen;
-    history.replaceState(null, '', viewURL(screen));
+    if (changing) history.pushState({campaign:id}, '', viewURL(screen));
+    else history.replaceState({campaign:id}, '', viewURL(screen));
     render();
     window.scrollTo({top:0});
     byId('main').focus({preventScroll:true});
@@ -159,7 +163,7 @@ const studio = (() => {
 
   async function create(order, ad) {
     const station = state.stations.find(s => s.id === order.stationId && s.id === 'relay');
-    if (!station) throw new Error('Choose Relay FM for a practice booking.');
+    if (!station) throw new Error('Choose Relay FM to preview a booking.');
     const id = crypto.randomUUID();
     const creative = ad.id === 'demo' ? {...example.creative} : {...ad};
     delete creative.localURL;
@@ -169,7 +173,7 @@ const studio = (() => {
       amount:order.price, fee:0, payment:'scheduled', outcome:'scheduled'
     }));
     await commit({...order, id, version, creative, trial:true, revision:0, slots,
-      station:station.name, asset:'demo CKB', createdUTC:new Date().toISOString(),
+      station:station.name, asset:'CKB', createdUTC:new Date().toISOString(),
       status:'offered', authorized:false, terms:'Only a complete match earns the booked price. A partial or interrupted recording stays on hold for review.'});
   }
 
@@ -236,19 +240,19 @@ const studio = (() => {
     const action = (id, label, style='primary') => button('practice',label,'',style,id);
     if (c.status === 'offered') {
       title = 'Station review · '+c.station;
-      line = c.slots.length+' × '+units(c.price)+' demo CKB on '+c.station+'. Check the ad and schedule below before accepting.';
+      line = 'Listen to the ad and check the '+c.slots.length+' booked time'+(c.slots.length===1?'':'s')+'. Each full airing earns '+units(c.price)+' CKB.';
       controls = action('decline','Decline','') + action('accept','Accept booking');
     } else if (c.status === 'declined') {
       title = 'Booking declined';
-      line = 'The station passed on this request. Your full budget is available.';
+      line = 'The station declined these times. No funds were held. You can book another time.';
       controls = '';
     } else if (!c.authorized) {
-      title = 'Booking accepted · Your turn';
-      line = 'Approve a limit of '+units(c.cap)+' demo CKB. Each airing reserves '+units(c.price)+' until the audio is checked.';
-      controls = action('approve','Approve demo budget');
+      title = 'Advertiser approval';
+      line = c.station+' accepted. Approve up to '+units(c.cap)+' CKB. We’ll hold '+units(c.price)+' CKB per airing until the audio is checked.';
+      controls = action('approve','Approve budget');
     } else if (!c.finished) {
-      title = 'Ready to test the airings';
-      line = 'Skip ahead to the booked times. The listener will compare each recording with your ad.';
+      title = 'Check what the listener heard';
+      line = 'Choose how the station plays your ad. The listener compares each recording with the original.';
       const mixed = c.slots.length === 2 ? 'Full, then shortened' : 'Full, shortened, then silent';
       controls = '<select class="select" id="trial-mode" aria-label="Playback test">'+
         (c.slots.length > 1 ? '<option value="mixed">'+mixed+'</option>' : '')+
@@ -257,13 +261,13 @@ const studio = (() => {
     } else if (pending(c)) {
       const slot = pending(c);
       title = 'Review airing '+slot.number;
-      line = slot.outcome === 'unverified' ? 'The listener disconnected. The hold needs a decision.' :
+      line = slot.outcome === 'unverified' ? 'The listener disconnected. Review the incomplete recording before releasing the hold.' :
         'The listener heard only part of the ad. Listen before releasing the hold.';
       controls = button('inspect','Review recording','','primary',slot.id);
     } else {
       const count = c.slots.filter(s => s.payment === 'paid').length;
       title = 'Campaign complete';
-      line = count+' of '+c.slots.length+' airings earned payment. '+units(c.totals.available)+' demo CKB remains available.';
+      line = count+' of '+c.slots.length+' airings earned payment. '+units(c.totals.available)+' CKB remains available.';
       controls = '<a class="button primary" href="'+esc(viewURL('receipts'))+'">View breakdown</a>';
     }
     return '<section class="state-banner practice-step"><div><strong>'+esc(title)+'</strong><p>'+esc(line)+'</p></div><div class="actions">'+controls+'</div></section>';
@@ -297,7 +301,7 @@ const studio = (() => {
   function reviewForm(slot) {
     if (slot.payment !== 'held' || !['shortened','unverified'].includes(slot.outcome)) return '';
     return '<form id="practice-review" data-id="'+esc(slot.id)+'"><h3>Release this hold</h3>'+
-      '<p>A full airing could not be verified. The reserved amount will return to the demo budget.</p>'+
+      '<p>A full airing could not be verified. The reserved amount will return to your budget.</p>'+
       '<label class="field">Reason<textarea name="reason" rows="2" minlength="4" maxlength="500" required>'+
       (slot.outcome==='unverified'?'Listener disconnected during the airing.':'Only part of the approved ad played.')+
       '</textarea></label><p class="form-error" id="form-error" role="alert" hidden></p>'+
@@ -305,11 +309,17 @@ const studio = (() => {
   }
 
   function exportCSV(c) {
-    const rows = [['Mode','Station','Airing','UTC','Recording','Seconds matched','Status','Price (demo CKB)','Earned (demo CKB)','Held (demo CKB)','Recording SHA-256']];
+    const rows = [['Mode','Station','Airing','UTC','Recording','Seconds matched','Status','Price (CKB)','Earned (CKB)','Held (CKB)','Recording SHA-256','Review decision','Review reason','Campaign','Cap (CKB)']];
     for (const s of c.slots) rows.push(['Simulation',c.station,s.number,s.start,s.outcome,s.matchedSeconds ?? '',s.payment,
-      s.amount/1e8,s.payment==='paid'?s.amount/1e8:0,s.payment==='held'?s.amount/1e8:0,s.digest || '']);
+      s.amount/1e8,s.payment==='paid'?s.amount/1e8:0,s.payment==='held'?s.amount/1e8:0,s.digest || '',
+      s.reviewDecision || '',s.reviewReason || '',c.name,c.cap/1e8]);
+    function cell(value) {
+      let text = String(value);
+      if (/^\s*[=+@-]/.test(text)) text = "'"+text;
+      return /[",\n\r]/.test(text) ? '"'+text.replaceAll('"','""')+'"' : text;
+    }
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([rows.map(row => row.join(',')).join('\r\n')],{type:'text/csv'}));
+    link.href = URL.createObjectURL(new Blob([rows.map(row => row.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));
     link.download = 'airorder-practice.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),30000);
@@ -353,7 +363,7 @@ const studio = (() => {
       throw new Error('The recorded balances do not reconcile with this budget.');
     }
     dialogView('Recorded evidence matches',
-      '<div class="dialog-body"><p>Checked the published files from the local Fiber run. Both nodes agree on the payment.</p>'+
+      '<div class="dialog-body"><p>Both Fiber nodes confirm the same payment. The recordings and balances match the receipts.</p>'+
       '<dl class="facts">'+fact('Audio files checked',files.length+' SHA-256 matches')+
       fact('Unique invoices',hashes.size)+fact('Payments settled',paid)+
       fact('Buyer spent',units(earned+fees)+' CKB')+fact('Station earned',units(earned)+' CKB')+
@@ -363,11 +373,11 @@ const studio = (() => {
 
   document.addEventListener('click',async e => {
     const btn = e.target.closest('[data-action="practice"]');
-    if (!btn) return;
+    if (!btn||btn.disabled) return;
     const action = btn.dataset.id;
     if (action === 'example') return select(example.id,'receipts');
     if (action === 'export') return exportCSV(getCampaign());
-    const label = btn.textContent;
+    const label = btn.innerHTML;
     btn.disabled = true;
     try {
       if (action === 'verify') {
@@ -376,13 +386,14 @@ const studio = (() => {
       } else await change(action,btn);
     }
     catch (error) { say(error.message); }
-    finally { btn.disabled=false; btn.textContent=label; }
+    finally { btn.disabled=false; btn.innerHTML=label; }
   });
 
   document.addEventListener('submit',async e => {
     if (e.target.id !== 'practice-review') return;
     e.preventDefault();
     const submit = e.target.querySelector('button');
+    if (submit.disabled) return;
     submit.disabled = true;
     try { await change('release',e.target,e.target.elements.reason.value.trim()); }
     catch (error) { errorInForm(error.message); submit.disabled=false; }
