@@ -77,7 +77,7 @@ async def epoch(page):
 
 
 async def open_slot(page, number):
-    await page.get_by_role("button", name=f"Details for airing {number}", exact=True).click()
+    await page.locator(".air-row .row-detail").nth(number - 1).click()
     await page.locator("dialog[open]").wait_for()
     return page.locator("dialog[open] audio")
 
@@ -106,7 +106,7 @@ async def record(args, temp):
         browser = await pw.chromium.launch(executable_path=executable(), args=["--autoplay-policy=no-user-gesture-required"])
         page = await browser.new_page(viewport={"width": 1400, "height": 920}, device_scale_factor=1)
         await page.goto(args.url, wait_until="domcontentloaded")
-        await page.get_by_role("button", name="Details for airing 1", exact=True).wait_for(timeout=30000)
+        await page.locator(".air-row .row-detail").first.wait_for(timeout=30000)
         state = await page.evaluate("""async ()=>{
           const res=await fetch(document.body.dataset.mode==='replay'?'./evidence.json':'/api/state');
           if(!res.ok)throw new Error('Judge data unavailable');

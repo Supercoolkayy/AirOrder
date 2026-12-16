@@ -29,8 +29,8 @@ from prove import snapshot
 server.prepare()
 f=payments.Fiber()
 nodes=f.identify()
-baseline=snapshot(nodes)
-url='http://127.0.0.1:8787/live.wav'
+baseline=snapshot(nodes,f)
+url=server.LOCAL_STREAM
 allow=folder/'private'/'allowlist.json'
 allow.write_text(json.dumps([url]))
 def listen():
@@ -97,8 +97,8 @@ try:
     final=payments.read_slot(outage)
     report['outage']={'outcome':final['outcome'],'coverage':evidence['coverage'],'longestGapSeconds':evidence['longest_gap_seconds'],
                       'evidenceSHA256':evidence['digest'],'payment':final['payment'],'receipt':json.loads(final['receipt'])}
-    until(lambda:all(c['pending_tlcs']==0 for c in snapshot(nodes).values()),15)
-    after=snapshot(nodes)
+    until(lambda:all(c['pending_tlcs']==0 for c in snapshot(nodes,f).values()),15)
+    after=snapshot(nodes,f)
     for name in nodes:
         assert after[name]['local_balance']==baseline[name]['local_balance']
     report['stationNetShannons']=0

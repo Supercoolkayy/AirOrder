@@ -19,10 +19,13 @@ def write(path, obj):
     os.replace(tmp, path)
 
 
-def snapshot(nodes):
+def snapshot(nodes, fiber=None):
     result = {}
     for name, port, other in (("buyer",21714,"station"),("station",21715,"buyer")):
-        entries = rpc(port, "list_channels", [{"pubkey":nodes[other]["pubkey"]}])["channels"]
+        query = {"pubkey":nodes[other]["pubkey"]}
+        response = (getattr(fiber, name)("list_channels", query) if fiber is not None
+                    else rpc(port, "list_channels", [query]))
+        entries = response["channels"]
         entry = next(c for c in entries if c["state"]["state_name"] == "ChannelReady")
         result[name] = {k:entry[k] for k in ("channel_id","local_balance","remote_balance",
                                             "offered_tlc_balance","received_tlc_balance")}

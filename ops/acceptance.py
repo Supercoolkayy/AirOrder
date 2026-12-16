@@ -63,7 +63,7 @@ def trial(folder, resume=False, visitor=False):
         with store.db() as conn:
             return [r[0] for r in conn.execute('SELECT id FROM orders WHERE featured=1 ORDER BY id')]
     if not result:
-        result.update(before=snapshot(nodes),tests=[],visitor=visitor,originalFeatured=featured())
+        result.update(before=snapshot(nodes,f),tests=[],visitor=visitor,originalFeatured=featured())
     elif visitor!=result.get('visitor',False):
         raise ValueError('Resume with the same booking mode.')
     if not journal.exists():
@@ -178,7 +178,7 @@ def trial(folder, resume=False, visitor=False):
         assert [s['payment'] for s in c['slots']]==['paid','released','released']
         assert c['totals']==dict(earned=10**8,held=0,reserved=0,fees=0,available=2*10**8)
         def final_channels():
-            view=snapshot(nodes)
+            view=snapshot(nodes,f)
             return view if all(x['pending_tlcs']==0 and int(x['offered_tlc_balance'],16)==int(x['received_tlc_balance'],16)==0 for x in view.values()) else None
         result['after']=wait_for(final_channels,30,'both channel ends free of outstanding holds')
         for name,sign in [('station',1),('buyer',-1)]:
@@ -188,7 +188,8 @@ def trial(folder, resume=False, visitor=False):
             desk(role)
             page.reload()
             page.wait_for_selector('main[aria-busy=false]')
-            assert page.get_by_text('Returned to budget',exact=True).count()>=2
+            assert page.locator('.air-row[data-payment="released"]').count()==2
+            assert page.locator('.metrics dd').all_inner_texts()==['3','1','2','0']
         if visitor:
             assert featured()==result['originalFeatured']
         else:

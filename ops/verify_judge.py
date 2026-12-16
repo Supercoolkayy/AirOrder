@@ -56,8 +56,10 @@ def verify(package):
                     page.on('request',lambda r:requests.append((r.method,urlsplit(r.url).path)))
                     page.on('pageerror',lambda error:errors.append(str(error)))
                     page.goto(f'http://127.0.0.1:{httpd.server_port}/judge/')
-                    page.get_by_role('heading',name='Book radio airtime').wait_for()
-                    page.get_by_text('Recorded example · Local devnet',exact=True).wait_for()
+                    page.get_by_role('heading',name='Pay only for radio ads that play in full.').wait_for()
+                    page.get_by_text('Recorded campaign',exact=True).wait_for()
+                    assert page.locator('.budget strong').inner_text()=='CKB'
+                    assert not page.locator('.campaign-tools > span').count()
                     page.evaluate('document.fonts.ready')
                     assert page.evaluate("""document.fonts.check('700 32px "Barlow Condensed"') &&
                         [...document.querySelectorAll('img')].every(i=>i.complete&&i.naturalWidth>0)""")
@@ -77,9 +79,9 @@ def verify(package):
                     assert page.locator('.station-row').count()==24
                     page.get_by_label('Station availability').select_option('available')
                     assert page.locator('.station-row').count()==1
-                    page.locator('.bookable').get_by_text('Available for practice',exact=True).wait_for()
+                    page.locator('.bookable').get_by_text('Preview',exact=True).wait_for()
                     page.get_by_role('button',name='Book station').click()
-                    page.get_by_role('dialog',name='Book an ad').get_by_text('Send to demo station').wait_for()
+                    page.get_by_role('dialog',name='Book an ad').get_by_text('Review as station').wait_for()
                     page.keyboard.press('Escape')
                     page.get_by_label('Station availability').select_option('unavailable')
                     page.get_by_role('searchbox').fill('CJTM')
@@ -103,7 +105,7 @@ def verify(package):
                         assert page.locator('body').evaluate("e=>e.classList.contains('listening')")
                         page.get_by_role('button',name='Pause audio',exact=True).click()
                     for s in order['slots']:
-                        page.get_by_role('button',name='Details for airing '+str(s['number']),exact=True).click()
+                        page.get_by_role('button',name=('Receipt' if s.get('receipt') else 'Details')+' for airing '+str(s['number']),exact=True).click()
                         player=page.locator('dialog audio')
                         player.evaluate('a=>a.play()')
                         page.wait_for_function("document.querySelector('dialog audio').currentTime>.35")
@@ -123,16 +125,18 @@ def verify(package):
                         page.get_by_role('heading',name='Recorded evidence matches').wait_for()
                         page.keyboard.press('Escape')
                     page.get_by_role('button',name='Book an ad').click()
-                    page.get_by_role('button',name='Send to demo station').click()
+                    page.get_by_role('button',name='Review as station').click()
                     page.get_by_role('button',name='Accept booking').click()
-                    page.get_by_role('button',name='Approve demo budget').click()
+                    page.get_by_role('button',name='Approve budget').click()
                     page.get_by_role('button',name='Run audio check').click()
                     page.get_by_role('button',name='Review recording').click()
                     page.get_by_role('button',name='Release hold').click()
                     page.get_by_text('Campaign complete',exact=True).wait_for()
                     page.reload()
                     page.get_by_text('Campaign complete',exact=True).wait_for()
-                    assert page.locator('.metrics dd').all_inner_texts()==['1 demo CKB','0 demo CKB','2 demo CKB']
+                    assert page.locator('.metrics dd').all_inner_texts()==['3','1','2','0']
+                    assert page.locator('.metrics dt').all_inner_texts()==['authorized','paid','retained','held']
+                    assert page.locator('.budget strong').text_content()=='CKB'
                     assert not page.locator('[data-action=decision], #review-form').count()
                     assert not errors,errors
                     assert all(m=='GET' and '/api/' not in path for m,path in requests)
