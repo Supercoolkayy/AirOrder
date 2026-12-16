@@ -49,7 +49,7 @@ def private_links():
 
 def supervisor():
     server.prepare()
-    url='http://127.0.0.1:8787/live.wav'
+    url=server.LOCAL_STREAM
     stream=os.environ.get('AIRORDER_STREAM',url)
     allow=Path(os.environ.get('AIRORDER_ALLOWLIST',DATA/'private'/'streams.json'))
     if not allow.exists() and stream==url:
@@ -59,7 +59,7 @@ def supervisor():
         commands={'web':['server.py'],'payments':['payments.py'],'matcher':['run.py','match'],
                   'listener':['audio_engine.py','listen','--url',stream,'--allowlist',str(allow),'--archive',str(DATA/'monitor')]}
         if stream==url:
-            commands['station']=['audio_engine.py','station','--spool',str(DATA/'playout.sqlite'),'--port','8787']
+            commands['station']=['audio_engine.py','station','--spool',str(DATA/'playout.sqlite'),'--port',str(server.STATION_PORT)]
         print(f'AirOrder at http://127.0.0.1:{server.PORT}/judge',flush=True)
         print(f'Private desk links: {DATA / "private" / "desk-links.json"}',flush=True)
         jobs={}

@@ -1,6 +1,7 @@
 """Check the Northline recording and serve the practice app without starting Fiber."""
 import argparse
 import csv
+import os
 from functools import partial
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from public_assets import copy_interface, WEB
+from public_assets import copy_interface, public_page, PUBLIC_ORIGIN, WEB
 
 ROOT = Path(__file__).resolve().parent
 EVIDENCE = ROOT / "evidence"
@@ -83,22 +84,35 @@ def check(folder=EVIDENCE, ad=AD):
                 and int(after["received_tlc_balance"], 16) == 0, f"Unreconciled {side} channel.")
 
 
-def build(directory, video=None):
-    copy_interface(directory)
+def build(directory, video=None, origin=PUBLIC_ORIGIN, *, cloudflare=False, pilot_link=False):
+    copy_interface(directory, origin)
+    if cloudflare or pilot_link:
+        page = directory / "index.html"
+        mode = b"inbox" if cloudflare else b"link"
+        page.write_bytes(page.read_bytes().replace(b'<body ', b'<body data-pilot="' + mode + b'" ', 1))
+    if cloudflare:
+        shutil.copyfile(ROOT / 'ops/pages-worker.mjs', directory / '_worker.js')
     shutil.copyfile(AD, directory / "creative.wav")
     for name in ("evidence.json", "receipts.csv", "airing-1.wav", "airing-2.wav", "airing-3.wav"):
         shutil.copyfile(EVIDENCE / name, directory / name)
     if video:
         shutil.copyfile(video, directory / "demo.mp4")
-        shutil.copyfile(WEB / "watch.html", directory / "watch.html")
+        watch = public_page((WEB / "watch.html").read_bytes(), origin)
         page = directory / "index.html"
-        page.write_bytes(page.read_bytes().replace(b'data-mode="replay"', b'data-mode="replay" data-video="watch.html"'))
+        attrs = b'data-mode="replay" data-video="watch.html"'
+        if checksum(video) == '853ec0257155579b2cf592f6e3ef57c1cbaa47d8057ffeb0ff45ea06556527c9':
+            attrs += b' data-duration="1:47"'
+        else:
+            # Chapter positions belong to the released walkthrough only.
+            watch = watch.split(b'<nav class="chapters"', 1)[0] + watch.split(b'</nav>', 1)[1]
+        (directory / "watch.html").write_bytes(watch)
+        page.write_bytes(page.read_bytes().replace(b'data-mode="replay"', attrs))
 
 
 class Preview(SimpleHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path).path
-        if route == "/book":
+        if route in ("/book", "/my-ads", "/pilot"):
             self.path = "/index.html"
         elif route == "/watch":
             self.path = "/watch.html"
@@ -110,6 +124,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Check the saved campaign and exit")
     mode.add_argument("--build", action="store_true", help="Create .runtime/judge.zip and exit")
+    parser.add_argument("--cloudflare", action="store_true", help="Include Pages worker and D1 pilot form in the deployment ZIP")
+    parser.add_argument("--pilot-link", action="store_true", help="Link to the public enquiry form from the local preview")
+    parser.add_argument("--origin", default=os.getenv("AIRORDER_PUBLIC_ORIGIN", PUBLIC_ORIGIN),
+                        help="Public origin for canonical URLs and share previews")
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--video", type=Path, help="Include the narrated MP4 and chapter player")
     args = parser.parse_args()
@@ -119,9 +137,11 @@ def main():
         return
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        build(folder, args.video)
+        if args.cloudflare and not args.build:
+            parser.error("--cloudflare is for the Pages upload package only. Use --pilot-link for local previews.")
+        build(folder, args.video, args.origin, cloudflare=args.cloudflare, pilot_link=args.pilot_link)
         if args.build:
-            archive = ROOT / ".runtime/judge.zip"
+            archive = ROOT / ".runtime" / ("airorder-pages.zip" if args.cloudflare else "judge.zip")
             archive.parent.mkdir(exist_ok=True)
             with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
                 for path in sorted(folder.rglob("*")):

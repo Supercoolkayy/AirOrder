@@ -22,7 +22,8 @@ from store import DATA, ROOT, Problem, db, utc
 PORT = int(os.environ.get("AIRORDER_PORT",8765))
 DEMO = DATA/'media'/'demo.wav'
 BOOKING_COOKIE = f'airorder_bookings_{PORT}'
-LOCAL_STREAM = 'http://127.0.0.1:8787/live.wav'
+STATION_PORT = int(os.environ.get("AIRORDER_STATION_PORT", 8787))
+LOCAL_STREAM = f'http://127.0.0.1:{STATION_PORT}/live.wav'
 # Existing ledgers store 1 for the original three-slot demonstration.
 PLAYOUT_MODES = {'demo':1, 'full':2}
 

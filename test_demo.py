@@ -25,6 +25,24 @@ class DemoTests(unittest.TestCase):
         self.assertNotIn("data-video", (output / "index.html").read_text(encoding="utf-8"))
         self.assertEqual(demo.checksum(output / "creative.wav"), demo.checksum(demo.AD))
         self.assertFalse((output / "private").exists())
+        self.assertTrue((output / "share.png").read_bytes().startswith(b"\x89PNG"))
+        self.assertIn('src="./monitor.js"', (output / "index.html").read_text(encoding="utf-8"))
+
+    def test_origin_only_changes_public_metadata(self):
+        output = self.folder.parent / "site"
+        demo.build(output, origin="https://radio.example/")
+        html = (output / "index.html").read_text(encoding="utf-8")
+        self.assertIn('content="https://radio.example/share.png"', html)
+        self.assertNotIn("airorder.pages.dev", html)
+        self.assertEqual((output / "evidence.json").read_bytes(),
+                         (demo.EVIDENCE / "evidence.json").read_bytes())
+
+    def test_origin_rejects_private_links(self):
+        for value in ["https://user:pass@radio.example", "https://radio.example/access/station",
+                      "https://radio.example/?token=private", "https://radio.example#token=private",
+                      'https://radio.example" bad="value', "https://radio.example:65536"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                demo.build(self.folder.parent / "site", origin=value)
 
     def test_replaced_recording(self):
         shutil.copyfile(self.folder / "airing-3.wav", self.folder / "airing-1.wav")

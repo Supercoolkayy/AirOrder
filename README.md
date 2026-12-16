@@ -1,69 +1,64 @@
 # AirOrder
 
-[Try a booking](https://airorder.pages.dev/book) · [Watch the 1:39 demo](https://airorder.pages.dev/watch) · [Listen to the recorded campaign](https://airorder.pages.dev/)
+[Open AirOrder](https://airorder.pages.dev/) · [Try a booking](https://airorder.pages.dev/book) · [Watch the narrated walkthrough](https://airorder.pages.dev/watch)
 
-Northline Coffee booked three 30-second radio ads. The first played in full. The second cut out after 12 seconds. The third slot was silent. **What should the station get paid?**
+AirOrder lets a radio advertiser hear what aired before paying for it. A separate listener compares each broadcast with the approved ad. When the full ad plays in its booked window, the station earns the agreed price through Nervos Fiber.
 
-AirOrder gives the advertiser a recording and a receipt for each slot. A separate listener checks the station’s audio against the approved ad. The station earns the agreed price through Nervos Fiber when the full ad plays within its booked time.
+## Three spots, one payment
 
-## What happened to the 3 CKB budget?
+Northline Coffee booked three 30-second spots on Relay FM at 1 CKB each. The first played in full, the second cut out after 12 seconds and the third was silent.
 
-Each slot cost 1 CKB. In this run, two local Fiber nodes settled one payment using development funds.
+[![AirOrder with the Northline Coffee player, airing log and station earnings](media/airorder.png)](https://airorder.pages.dev/)
 
-| Recording | What the listener heard | Decision | Paid |
+| Listen to the recording | What the listener heard | Payment decision | Station earned |
 | --- | --- | --- | ---: |
 | [Airing 1](evidence/airing-1.wav) | All 30 seconds | Both nodes confirmed payment | 1 CKB |
-| [Airing 2](evidence/airing-2.wav) | The first 12 seconds | A reviewer listened and cancelled the payment | 0 CKB |
-| [Airing 3](evidence/airing-3.wav) | Silence throughout the window | AirOrder released the hold automatically | 0 CKB |
+| [Airing 2](evidence/airing-2.wav) | Only 12 seconds | The reviewer released the hold | 0 CKB |
+| [Airing 3](evidence/airing-3.wav) | Silence throughout the window | The hold cleared automatically | 0 CKB |
 
-The advertiser kept **2 CKB**. Routing fees were zero. No funds remained on hold.
+**The advertiser kept 2 CKB.** Routing fees and outstanding holds were zero.
 
-The payment worker stopped just after the station settled the first invoice. On restart it checked the same payment hash with both nodes. Replaying the evidence left the station’s balance unchanged.
+To hear the difference, open [the campaign](https://airorder.pages.dev/), choose **Jump to cut** on Airing 2 and press play. Switch to **Approved ad** to hear the missing ending. The listener recorded two seconds before the ad started, so the cut falls at 0:14 in the recording and 0:12 in the original.
 
-[Original ad](media/northline-coffee.wav) · [Receipts CSV](evidence/receipts.csv) · [Channel balances and event log](evidence/evidence.json) · [Node audit](evidence/rechecked-payments.json)
+## Try both sides of a booking
 
-## Try it in your browser
+1. [Book an ad](https://airorder.pages.dev/book) with the sample recording or a 30-second clip of your own. Choose **Review as station**.
+2. Check the schedule, select **Accept booking**, then **Approve budget** as the advertiser.
+3. Choose **Run audio check**. On the shortened spot, select **Review recording** and **Release hold**.
+4. Open **View breakdown** to follow the budget or export a CSV. **View Fiber receipts** takes you to the recorded Northline campaign.
 
-1. Open [Book an ad](https://airorder.pages.dev/book). Keep the sample and choose **Send to demo station**.
-2. Play the station’s part with **Accept booking**. Switch back to the advertiser with **Approve demo budget**.
-3. Choose **Run audio check**. Listen to the first airing, then choose **Review recording** for the shortened one. Select **Release hold**.
-4. Open **View breakdown** to see the remaining budget. Choose **View Fiber receipts** and **Check Fiber evidence** to inspect the saved Northline run.
+The browser preview simulates airtime and payments. You can try both roles without a wallet or sign-in. [Saved bookings](https://airorder.pages.dev/my-ads) and uploaded audio stay in that browser.
 
-The website lets you try both roles without an account or wallet. It compares audio in your browser and simulates airtime and payments. Uploaded ads and practice bookings stay in that browser. Relay FM is the local demo station. The other directory entries are listed for reference.
+In [Stations](https://airorder.pages.dev/#stations), choose **Check live audio** on 181.FM Power 181. The browser compares 36 seconds of the [public broadcast](https://www.181fm.com/links) against your selected ad in memory. A stream interruption leaves the result inconclusive. This stream is for listening only. The [pilot form](https://airorder.pages.dev/pilot) sends enquiries to AirOrder.
 
-[![AirOrder showing the Northline Coffee recording, three bookings and one payment](media/airorder.png)](https://airorder.pages.dev/)
+## Verify the payment
 
-## Run the demo from a clone
+The Northline receipts came from two Fiber nodes on a local CKB devnet. In **Payments**, choose **Check Fiber evidence** to compare the saved recordings, invoices and channel balances. You can also inspect the [approved ad](media/northline-coffee.wav), [receipts](evidence/receipts.csv), [event log](evidence/evidence.json) and [node audit](evidence/rechecked-payments.json).
 
-The practice app needs Python 3.11 and a browser. It uses the included recordings. No npm install, wallet or running Fiber nodes are required.
+- **One invoice per spot.** The [booking ledger](store.py) records the audio digest, times and agreed price. The [payment worker](payments.py) checks that the buyer and station both see the hold before the airing.
+- **Silence and a dropped connection have different outcomes.** The [listener](audio_engine.py) compares audio in 125 ms frames. With continuous coverage, a silent slot releases the hold. A [gap in coverage](evidence/fault-results.json) requires review.
+- **Recovery after settlement.** We stopped the worker just after the station settled the first invoice. On restart it checked the original payment hash with both nodes. Replaying the recording left the station balance unchanged.
+
+The listener can verify what reached its stream. It cannot measure audience size. The verifier is trusted, mainnet is disabled and public testnet operation is unverified.
+
+## Run it locally
+
+The browser preview needs Python 3.11 and a browser. It uses the included campaign files.
 
 ```sh
 git clone https://github.com/Supercoolkayy/AirOrder.git
 cd AirOrder
+python demo.py --check
 python demo.py
 ```
 
-Open [127.0.0.1:8790](http://127.0.0.1:8790/) and press Ctrl+C in the terminal when finished. Use `python demo.py --port 8791` if the default port is busy.
+Open [127.0.0.1:8790](http://127.0.0.1:8790/). Use `--port 8791` if needed. The check validates the saved files without contacting the original nodes.
 
-- `python demo.py --check` compares the recorded audio hashes, three unique invoices, CSV, node audit and channel balances. This checks consistency of the saved files. It cannot query the original nodes or authenticate who supplied the stream.
-- `python demo.py --build` creates a static site in `.runtime/judge.zip`. To include the chapter player, download the [narrated MP4](https://airorder.pages.dev/demo.mp4) and run `python demo.py --build --video path/to/demo.mp4`.
+For a new payment with fresh invoices and recordings, follow the [two-node setup](ops/FIBER.md). For the hosted interface, video, enquiry inbox and browser tests, see [deployment and verification](ops/PAGES.md).
 
-## Run a new Fiber payment
-
-The [Windows setup guide](ops/FIBER.md) starts a local CKB chain, two Fiber nodes, an HTTP radio station and a separate listener. It includes a timed three-slot test, a worker restart and a listener outage test. Fresh runs generate their own invoices and recordings.
-
-For the audio and ledger tests on any machine with Python 3.11, run the following in a virtual environment.
+Run the audio and ledger tests in a Python virtual environment.
 
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -v
 ```
-
-## How it works
-
-- [Station and listener](audio_engine.py) — The station streams audio in real time. A separate process decodes it with FFmpeg, aligns the approved ad to the capture and compares 125 ms frames. A connected listener hearing silence and a [disconnected listener](evidence/fault-results.json) give different results. A gap requires review.
-- [Booking ledger](store.py) — SQLite stores the accepted recording digest, times and price. Authorization reserves the cost of each slot against the advertiser’s cap.
-- [Fiber worker](payments.py) — Each slot gets one hold invoice. The worker waits for the station and buyer to confirm the hold, checks the recording before settlement and reconciles the same invoice after a restart.
-- [Browser practice](web/studio.js) — The default exercise uses the saved audio. A [Web Worker](web/listener.js) compares it with the ad. Custom uploads use locally generated test airings.
-
-The verifier is trusted and the demo uses one listening point. It can report what reached that listener. It cannot measure the audience or prove that every listener heard the same stream. No commercial station is connected. Public testnet operation remains unverified and the app rejects mainnet.
