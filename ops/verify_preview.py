@@ -135,7 +135,8 @@ def exercise(browser, url, width, height, output):
     hit('a[href="./book"]')
     loc('#book-form').wait_for()
     assert loc('[name=stationId]').input_value() == 'relay'
-    assert 'won’t reserve airtime or charge you' in loc('#book-form').inner_text()
+    assert 'preview' not in loc('#book-form').inner_text().lower()
+    assert loc('#book-form .dialog-body > :first-child').get_attribute('class') == 'form-grid'
     check('form')
     loc('[name=name]').fill('Morning, "Rush"' if width==360 else 'Morning Rush')
     loc('[name=cap]').fill('2')
