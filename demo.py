@@ -100,7 +100,7 @@ def build(directory, video=None, origin=PUBLIC_ORIGIN, *, cloudflare=False, pilo
         watch = public_page((WEB / "watch.html").read_bytes(), origin)
         page = directory / "index.html"
         attrs = b'data-mode="replay" data-video="watch.html"'
-        if checksum(video) == '853ec0257155579b2cf592f6e3ef57c1cbaa47d8057ffeb0ff45ea06556527c9':
+        if checksum(video) == '952e8651774423dcaa045f2800939babeae59dadee154c84d1ce282966e2c9e8':
             attrs += b' data-duration="1:47"'
         else:
             # Chapter positions belong to the released walkthrough only.
