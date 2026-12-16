@@ -561,10 +561,9 @@ function openBooking(stationId='') {
   }
   bookingCreative={id:'demo'};
   const stations=(state.stations||[]).map(s=>'<option value="'+esc(s.id)+'"'+(s.id===stationId?' selected':'')+'>'+esc(s.name)+'</option>').join('');
-  const note=practiceSite?'<p class="practice-note">This preview won’t reserve airtime or charge you.</p>':'';
   const schedule='<fieldset class="wide"><legend>When should the ad air?</legend><p class="form-hint">Enter each start time in UTC. The listener checks the next 36 seconds.</p><div id="slot-inputs">'+[600,642,684].map(n=>slotInput(scheduleValue(n))).join('')+'</div>'+button('add-slot','Add airing','plus')+'</fieldset>';
   const name=practiceSite?'My radio ad '+state.campaigns.length:'';
-  dialogView('Book an ad','<form id="book-form"><div class="dialog-body">'+note+'<div class="form-grid">'+
+  dialogView('Book an ad','<form id="book-form"><div class="dialog-body"><div class="form-grid">'+
     '<label class="field">Campaign name<input name="name" required maxlength="100" placeholder="e.g. Morning radio campaign" value="'+esc(name)+'" autocomplete="off"></label>'+
     '<label class="field">Station<select name="stationId" class="select" required>'+stations+'</select></label>'+
     '<div class="wide panel detail-box"><h3>Your ad</h3><p id="creative-label">Sample radio ad · 30 seconds</p><div id="creative-preview">'+audioTag(practiceSite?'./creative.wav':'/media/demo.wav','Play the sample ad')+'</div><label class="field" style="margin-top:10px">Choose a different ad<input name="upload" type="file" accept="audio/*"><small>Use a 30-second audio file, up to 10 MiB.</small></label><button type="button" class="button" id="use-sample" data-action="use-sample" hidden>Use sample ad</button></div>'+

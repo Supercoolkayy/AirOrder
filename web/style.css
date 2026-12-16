@@ -175,7 +175,6 @@ audio { display: block; width: 100%; min-width: 0; height: 44px; margin-block: 8
 .practice-step p { max-width:42em; margin-top:4px; }
 .practice-step .select { width:auto; max-width:100%; }
 .practice-step .actions,.folio .actions,.folio>div { min-width:0; max-width:100%; }
-.practice-note { color:var(--sub); }
 .practice-times { padding:0 12px; background:var(--soft); border-radius:9px; }
 .practice-times[open] { padding-bottom:12px; }
 #practice-cost { color:#375242; font-weight:600; }
@@ -369,7 +368,6 @@ input[type=file] { width: 100%; min-width: 0; max-width: 100%; }
   h2 { font-size: 1.8rem; }
   .detail-grid,.form-grid { grid-template-columns: 1fr; }
   .form-grid .wide { grid-column:1/-1; }
-  .practice-note { font-size:.94rem; }
   .dialog-body .detail-box { padding:10px 12px; }
   #book-form:has(#practice-cost) .form-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   #book-form:has(#practice-cost) .form-grid>.field:nth-child(-n+2) { grid-column:1/-1; }
